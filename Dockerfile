@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # pi-docker — a self-contained, persistent container for Herdr (herdr.dev) and
-# the herdr web ui plugin (github.com/devswha/herdr-web-ui), plus the pi coding
-# agent CLI.
+# the web UI plugin github.com/devswha/ovis (called `herdr-web-ui` up to v0.3.50,
+# "Ovis" and the id `devswha.ovis` from v0.4 on), plus the pi coding agent CLI.
 #
 #   docker build -t pi-docker .
 #   docker run -d --init --name herdr-web-ui \
@@ -101,7 +101,14 @@ ARG HERDR_VERSION=latest
 # this image exposes, and `latest` would make an image rebuild a silent upgrade
 # of the thing users actually log into. Bump this to update, or leave it and use
 # Settings -> Updates in the web UI (that path persists — see the entrypoint).
-ARG HERDR_WEB_UI_VERSION=v0.3.50
+#
+# v0.4 renamed the plugin: repository devswha/herdr-web-ui -> devswha/ovis, id
+# `devswha.herdr-web-ui` -> `devswha.ovis`, and its env prefix HERDR_WEB_* ->
+# OVIS_* (the old names are still adopted, so existing settings keep working).
+# The id is the plugin's directory name, its key in plugins.json and the
+# directory its settings file lives in, so the entrypoint resolves it from the
+# volume rather than assuming either name — see HERDR_WEB_PLUGIN_ID there.
+ARG HERDR_WEB_UI_VERSION=v0.4.22
 
 # Build metadata, passed by .github/workflows/*.yml
 ARG VERSION=dev
@@ -231,10 +238,10 @@ RUN set -eux; \
     export HERDR_CONFIG_PATH="${HOME}/.config/herdr/config.toml"; \
     mkdir -p "$(dirname "${HERDR_CONFIG_PATH}")" /opt/pi-docker/seed/home/.config/herdr; \
     cp /opt/pi-docker/seed/herdr/config.toml "${HERDR_CONFIG_PATH}"; \
-    /opt/pi-docker/seed/bin/herdr plugin install devswha/herdr-web-ui \
+    /opt/pi-docker/seed/bin/herdr plugin install devswha/ovis \
       --ref "${HERDR_WEB_UI_VERSION}" --yes; \
     /opt/pi-docker/seed/bin/herdr plugin list; \
-    /opt/pi-docker/seed/bin/herdr plugin list | grep -q 'devswha.herdr-web-ui'; \
+    /opt/pi-docker/seed/bin/herdr plugin list | grep -q 'devswha.ovis'; \
     /opt/pi-docker/seed/bin/herdr plugin list | grep -q 'enabled'; \
     # The registry records three absolute paths per entry (measured schema:
     # plugin_root, manifest_path, source.managed_path, keyed by plugin_id). They
@@ -327,10 +334,12 @@ EXPOSE 7317
 
 # Healthcheck: the plugin's own /api/health on loopback. 200 *and* `"ok":true`.
 # ---------------------------------------------------------------------------
-# Measured contract (plugin 0.3.50, both with and without a token):
+# Measured contract (plugin v0.4.22, both with and without a token; 0.3.50 was the
+# same in shape, its health body just lacked the `relay` and `security` blocks):
 #
 #   GET /api/health  ->  200  {"ok":true,"herdr":{"version":...,"protocol":22},
-#                              "auth":{...},"web_ui":{"boot_id":...,"revision":...}}
+#                              "auth":{...},"relay":{...},
+#                              "web_ui":{"boot_id":...,"revision":...}}
 #   GET /api/health  with a foreign Host header -> 200, same body (no host guard)
 #   GET / (the PWA shell)                       -> 200, unauthenticated
 #   GET /health  (no /api prefix)               -> 200 *HTML*, i.e. the SPA — not a
@@ -361,7 +370,7 @@ EXPOSE 7317
 # the server binds, so the start period is generous; `docker compose up --wait`
 # treats an unhealthy container as a failed start.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
-  CMD ["node", "-e", "const fs=require('fs'),path=require('path');const cfg=path.join(process.env.HOME||'/data/home','.config/herdr/plugins/config/devswha.herdr-web-ui');let port=Number(process.env.HERDR_WEB_PORT||7317);for(const f of ['.env','env']){try{const m=fs.readFileSync(path.join(cfg,f),'utf8').match(/^[ \\t]*PORT[ \\t]*=[ \\t]*(\\d+)/m);if(m){port=Number(m[1]);break}}catch(e){}}const fail=m=>{console.error('health probe failed on port '+port+': '+m);process.exit(1)};const r=require('http').get({host:'127.0.0.1',port,path:'/api/health'},s=>{let b='';s.on('data',c=>b+=c);s.on('end',()=>{const ok=s.statusCode===200&&(b.includes('\"ok\":true')||b.includes('\"ok\": true'));if(!ok)return fail('status='+s.statusCode+' body='+b.slice(0,300));process.exit(0)})});r.on('error',e=>fail(e.message));r.setTimeout(4000,()=>{r.destroy();fail('timed out')});"]
+  CMD ["node", "-e", "const fs=require('fs'),path=require('path');const root=path.join(process.env.HOME||'/data/home','.config/herdr/plugins/config');let port=Number(process.env.OVIS_PORT||process.env.HERDR_WEB_PORT||7317);let found=false;for(const id of ['devswha.ovis','devswha.herdr-web-ui']){for(const f of ['.env','env']){try{const m=fs.readFileSync(path.join(root,id,f),'utf8').match(/^[ \\t]*PORT[ \\t]*=[ \\t]*(\\d+)/m);if(m){port=Number(m[1]);found=true;break}}catch(e){}}if(found)break}const fail=m=>{console.error('health probe failed on port '+port+': '+m);process.exit(1)};const r=require('http').get({host:'127.0.0.1',port,path:'/api/health'},s=>{let b='';s.on('data',c=>b+=c);s.on('end',()=>{const ok=s.statusCode===200&&(b.includes('\"ok\":true')||b.includes('\"ok\": true'));if(!ok)return fail('status='+s.statusCode+' body='+b.slice(0,300));process.exit(0)})});r.on('error',e=>fail(e.message));r.setTimeout(4000,()=>{r.destroy();fail('timed out')});"]
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 # "serve" is the image's own keyword: seed what is missing, start the headless

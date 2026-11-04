@@ -117,11 +117,12 @@ docker exec "${NAME}" test ! -L /data/home/.local/share/herdr \
 
 # The plugin must be installed *into the volume* and started from there. A plugin
 # served out of the image would boot fine and then lose every update on restart.
-# herdr names the checkout directory after the installed commit
-# (`…/devswha.herdr-web-ui-210f619d6b7b`), so it is resolved rather than written
-# out: the literal path does not exist, and neither does `plugin/entry.js` — the
-# server herdr runs is `server/managed.ts`.
-docker exec "${NAME}" bash -lc 'test -d "$(ls -d /data/home/.config/herdr/plugins/github/devswha.herdr-web-ui* | head -1)"' \
+# herdr names the checkout directory, and it has changed with herdr itself
+# (`…/plugins/github/<id>-<hash>` in 0.9.3, `…/plugins/github-installations/
+# <id>-<hash>/<ver>/checkout` in 0.9.5), so the checkout is located by the
+# manifest it must contain: the literal path does not exist, and neither does
+# `plugin/entry.js` — the server herdr runs is `server/managed.ts`.
+docker exec "${NAME}" bash -lc 'test -n "$(find /data/home/.config/herdr/plugins -maxdepth 5 -name herdr-plugin.toml -print -quit)"' \
   || fail "the web UI plugin was not seeded into the volume"
 procs="$(docker exec "${NAME}" ps -eo pid=,args= || true)"
 echo "${procs}"

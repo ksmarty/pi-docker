@@ -42,19 +42,57 @@ HERDR_CONFIG_DIR="$(dirname "${HERDR_CONFIG_PATH}")"
 HERDR_PLUGINS_DIR="${HERDR_CONFIG_DIR}/plugins"
 HERDR_REGISTRY="${HERDR_CONFIG_DIR}/plugins.json"
 
-# The web UI plugin. Its id is <owner>.<repo>, which is also the directory name
-# herdr gives it and the key it uses in every command below.
-HERDR_WEB_PLUGIN_ID="devswha.herdr-web-ui"
-HERDR_WEB_PLUGIN_DIR="${HERDR_PLUGINS_DIR}/config/${HERDR_WEB_PLUGIN_ID}"
-HERDR_WEB_ENV_FILE="${HERDR_WEB_PLUGIN_DIR}/env"
+# The web UI plugin — "Ovis" from v0.4 on, `herdr-web-ui` before it. Its id is
+# <owner>.<repo>, which is also the directory name herdr gives the checkout, the
+# key it uses in plugins.json and the directory its `env` settings file lives in.
+#
+# The upstream rename (devswha/herdr-web-ui -> devswha/ovis) means a volume can
+# legitimately hold either id, so nothing here assumes one: the id is resolved
+# from what is actually installed once the seeding below has run. That keeps an
+# existing volume (old id, old settings file, old pairing state) working after an
+# image rebuild, and lets it migrate by itself the day the plugin updates.
+HERDR_WEB_PLUGIN_ID=""
+HERDR_WEB_PLUGIN_DIR=""
+HERDR_WEB_ENV_FILE=""
+
+# Both names are real: OVIS_* is the vendor's current prefix, HERDR_WEB_* is what
+# this image has always exposed and what existing compose files still set. Either
+# one works, and OVIS_* wins when both are present.
+resolve_web_plugin_id() {
+  if [ -s "${HERDR_REGISTRY}" ] && command -v jq >/dev/null 2>&1; then
+    # An id that is already registered and enabled always wins. That is what
+    # keeps an image rebuild from swapping the running app on a volume set up
+    # before the rename: `herdr-web-ui` keeps running `herdr-web-ui`, and the
+    # newly seeded `ovis` checkout sits there until the user migrates (or the
+    # plugin's own updater does).
+    for candidate in devswha.ovis devswha.herdr-web-ui; do
+      if jq -e --arg id "${candidate}" \
+           'any(.[]; .plugin_id == $id and (.enabled // true) != false)' \
+           "${HERDR_REGISTRY}" >/dev/null 2>&1; then
+        printf '%s' "${candidate}"; return 0
+      fi
+    done
+  fi
+  # Nothing registered yet (first start): follow what the image actually seeded.
+  for candidate in devswha.ovis devswha.herdr-web-ui; do
+    if [ -e "${HERDR_PLUGINS_DIR}/config/${candidate}" ] \
+       || ls -d "${HERDR_PLUGINS_DIR}"/github*/"${candidate}"-* >/dev/null 2>&1; then
+      printf '%s' "${candidate}"; return 0
+    fi
+  done
+  printf '%s' "devswha.ovis"
+}
 
 # These two are *this image's* knobs, not the plugin's: the plugin reads its
 # settings from HERDR_WEB_ENV_FILE and never from the container environment
 # ("plugin settings do not come from the user's shell"), so they are written into
 # that file below. 0.0.0.0 because a reverse proxy in a sibling container cannot
 # reach this container's 127.0.0.1; the plugin's own default is loopback.
-export HERDR_WEB_HOST="${HERDR_WEB_HOST:-0.0.0.0}"
-export HERDR_WEB_PORT="${HERDR_WEB_PORT:-7317}"
+export HERDR_WEB_HOST="${OVIS_HOST:-${HERDR_WEB_HOST:-0.0.0.0}}"
+export HERDR_WEB_PORT="${OVIS_PORT:-${HERDR_WEB_PORT:-7317}}"
+# The token is reported as set/unset and never printed, and it is written to the
+# plugin's settings file under whichever name that plugin's version reads.
+WEB_UI_TOKEN="${OVIS_TOKEN:-${HERDR_WEB_TOKEN:-}}"
 # Pairing, push keys, device subscriptions and update builds live here. Default
 # is the plugin's own ($HOME/.config/herdr-web-ui = the volume), and it is only
 # set explicitly so the path is visible in the banner and in profile.d: losing
@@ -73,7 +111,7 @@ export PATH="${PI_PATH_PREFIX}:${PATH}"
 # `mkdir -p ""` aborts the whole script under `set -e`.
 mkdir -p "${HOME}" "${NPM_CONFIG_PREFIX}" "${PI_CODING_AGENT_DIR}" "${PI_WORKSPACE_DIR}" \
          "${HERDR_INSTALL_DIR}" "${HOME}/.herdr" "${HERDR_CONFIG_DIR}" \
-         "${HERDR_PLUGINS_DIR}" "${HERDR_WEB_PLUGIN_DIR}" "${HERDR_WEB_STATE_DIR}"
+         "${HERDR_PLUGINS_DIR}" "${HERDR_WEB_STATE_DIR}"
 
 # ---------------------------------------------------------------------------
 # Seeding the apps from the image
@@ -113,7 +151,7 @@ fi
 # Same idea as herdr itself, with one extra step: a plugin is a *checkout* plus a
 # registry entry, and both have to end up in the volume.
 #
-#   * `plugins/github/<id>-<hash>/` is the checkout, built at image-build time
+#   * `plugins/github*/<id>-<hash>/…` is the checkout, built at image-build time
 #     (bun install + bun run build). It is copied only when that exact directory
 #     is absent, so a version the user updated in place is never replaced by the
 #     image's older one.
@@ -141,35 +179,70 @@ if [ -d "${APP_SEED}/home/.config/herdr/plugins" ]; then
   seed_plugins_dir="${APP_SEED}/home/.config/herdr/plugins"
   seed_registry="${APP_SEED}/home/.config/herdr/plugins.json"
 
-  # The checkout. Copy each seed tree that is not already in the volume.
-  if [ -d "${seed_plugins_dir}/github" ]; then
-    mkdir -p "${HERDR_PLUGINS_DIR}/github"
-    for seed_tree in "${seed_plugins_dir}/github"/*/; do
+  # The checkout. Copy every seeded tree that is not already in the volume.
+  #
+  # The directory the checkout lives in is herdr's, and herdr has moved it once:
+  # 0.9.3 and older used `plugins/github/<id>-<hash>/`, 0.9.5 uses
+  # `plugins/github-installations/<id>-<hash>/<major>-<minor>/checkout/`.
+  # So this copies whatever parent directories the image actually built instead
+  # of assuming one — a hardcoded `github` silently seeds nothing on a newer
+  # herdr, and the container then starts with no UI at all.
+  for seed_parent in "${seed_plugins_dir}"/github*; do
+    [ -d "${seed_parent}" ] || continue
+    parent_name="$(basename "${seed_parent}")"
+    mkdir -p "${HERDR_PLUGINS_DIR}/${parent_name}"
+    for seed_tree in "${seed_parent}"/*/; do
       [ -d "${seed_tree}" ] || continue
       tree_name="$(basename "${seed_tree}")"
-      if [ ! -e "${HERDR_PLUGINS_DIR}/github/${tree_name}" ]; then
-        echo "[pi-docker] seeding web UI plugin into ${HERDR_PLUGINS_DIR}/github/${tree_name} (first start)"
-        cp -a "${seed_tree}" "${HERDR_PLUGINS_DIR}/github/${tree_name}"
+      if [ ! -e "${HERDR_PLUGINS_DIR}/${parent_name}/${tree_name}" ]; then
+        echo "[pi-docker] seeding web UI plugin into ${HERDR_PLUGINS_DIR}/${parent_name}/${tree_name} (first start)"
+        cp -a "${seed_tree}" "${HERDR_PLUGINS_DIR}/${parent_name}/${tree_name}"
       fi
     done
-  fi
+  done
 
   if [ -s "${seed_registry}" ] && command -v jq >/dev/null 2>&1; then
-    # Where the checkout actually is in the volume. herdr names the directory
-    # <plugin-id>-<hash-of-the-resolved-commit>, so the seed is the source of
-    # truth for the name and the registry is only patched to agree with it.
-    live_tree="$(ls -d "${HERDR_PLUGINS_DIR}/github/${HERDR_WEB_PLUGIN_ID}"-* 2>/dev/null | head -n1 || true)"
-    [ -n "${live_tree}" ] || live_tree="$(ls -d "${HERDR_PLUGINS_DIR}/github/${HERDR_WEB_PLUGIN_ID}" 2>/dev/null | head -n1 || true)"
+    # Which plugin this volume runs, decided from what is already installed —
+    # before anything is registered, so the answer reflects the user's volume
+    # rather than the image's idea of it.
+    HERDR_WEB_PLUGIN_ID="$(resolve_web_plugin_id)"
+    # One pass per plugin the image seeded. The ids are read from the seed rather
+    # than hardcoded, which is what makes this survive the upstream rename: an
+    # image shipping `devswha.ovis` repairs that entry, and the older
+    # `devswha.herdr-web-ui` entry is simply not touched — a volume carrying both
+    # (mid-migration) gets both repaired.
+    for plugin_id in $(jq -r '.[].plugin_id' "${seed_registry}" 2>/dev/null | sort -u); do
+      [ -n "${plugin_id}" ] || continue
+      # A different web UI build is already installed here: leave the volume
+      # alone. Registering both ids would put two plugins on one port, and the
+      # one that loses the race is a mystery to whoever reads the log next.
+      if [ "${plugin_id}" != "${HERDR_WEB_PLUGIN_ID}" ] \
+         && jq -e 'any(.[]; (.plugin_id // "") | startswith("devswha."))' \
+              "${HERDR_REGISTRY}" >/dev/null 2>&1; then
+        echo "[pi-docker] ${plugin_id} is seeded but ${HERDR_WEB_PLUGIN_ID} is already installed; not registering it"
+        continue
+      fi
+      # Where the checkout actually is in the volume. The seed registry already
+      # records the exact directory herdr chose — hashed, versioned, whatever
+      # layout that herdr version uses — so the seed is the source of truth for
+      # the name and it is simply re-rooted at $HOME. Globbing for
+      # `github/<id>-*` instead is what broke on herdr 0.9.5, whose checkouts
+      # moved to `github-installations/<id>-<hash>/<ver>/checkout`.
+      seed_root="$(jq -r --arg id "${plugin_id}" \
+        '.[] | select(.plugin_id == $id) | .plugin_root // .source.managed_path' \
+        "${seed_registry}" 2>/dev/null | head -n1 || true)"
+      [ -n "${seed_root}" ] || continue
+      live_tree="${HOME}/${seed_root#"${APP_SEED}/home/"}"
+      [ -e "${live_tree}" ] || continue
 
-    [ -s "${HERDR_REGISTRY}" ] || printf '[]\n' > "${HERDR_REGISTRY}"
-    recorded_path="$(jq -r --arg id "${HERDR_WEB_PLUGIN_ID}" \
-      '.[] | select(.plugin_id == $id) | .plugin_root // .source.managed_path' \
-      "${HERDR_REGISTRY}" 2>/dev/null | head -n1 || true)"
+      [ -s "${HERDR_REGISTRY}" ] || printf '[]\n' > "${HERDR_REGISTRY}"
+      recorded_path="$(jq -r --arg id "${plugin_id}" \
+        '.[] | select(.plugin_id == $id) | .plugin_root // .source.managed_path' \
+        "${HERDR_REGISTRY}" 2>/dev/null | head -n1 || true)"
 
-    if [ -n "${live_tree}" ]; then
       if [ -n "${recorded_path}" ] && [ ! -e "${recorded_path}" ]; then
         echo "[pi-docker] repairing the plugin registry: ${recorded_path} -> ${live_tree}"
-        jq --arg id "${HERDR_WEB_PLUGIN_ID}" --arg root "${live_tree}" \
+        jq --arg id "${plugin_id}" --arg root "${live_tree}" \
            --arg manifest "${live_tree}/herdr-plugin.toml" \
            'map(if .plugin_id == $id
                 then .plugin_root = $root | .manifest_path = $manifest | .source.managed_path = $root
@@ -182,7 +255,7 @@ if [ -d "${APP_SEED}/home/.config/herdr/plugins" ]; then
           rm -f "${HERDR_REGISTRY}.tmp"
         fi
       elif [ -z "${recorded_path}" ]; then
-        echo "[pi-docker] registering the web UI plugin (first start)"
+        echo "[pi-docker] registering the web UI plugin ${plugin_id} (first start)"
         # The seed's own entry, with its build-time paths corrected to the
         # volume, appended only if no entry for this plugin exists yet. Every
         # other entry in the volume's registry is preserved.
@@ -192,7 +265,7 @@ if [ -d "${APP_SEED}/home/.config/herdr/plugins" ]; then
         # silently empties the registry — and the check below then refuses to
         # install the empty result over the real one.
         jq -n --slurpfile seed "${seed_registry}" --slurpfile vol "${HERDR_REGISTRY}" \
-           --arg id "${HERDR_WEB_PLUGIN_ID}" --arg root "${live_tree}" \
+           --arg id "${plugin_id}" --arg root "${live_tree}" \
            --arg manifest "${live_tree}/herdr-plugin.toml" \
            '($vol[0] // []) as $have
             | ($seed[0] | map(select(.plugin_id == $id)
@@ -206,9 +279,16 @@ if [ -d "${APP_SEED}/home/.config/herdr/plugins" ]; then
           rm -f "${HERDR_REGISTRY}.tmp"
         fi
       fi
-    fi
+    done
   fi
 fi
+
+# Which plugin this volume actually runs. Resolved after the seed and the
+# registry repair, because both feed the answer: the registry entry decides
+# whether the old or the new id is live, and the checkout decides by presence.
+HERDR_WEB_PLUGIN_ID="${HERDR_WEB_PLUGIN_ID:-$(resolve_web_plugin_id)}"
+HERDR_WEB_PLUGIN_DIR="${HERDR_PLUGINS_DIR}/config/${HERDR_WEB_PLUGIN_ID}"
+HERDR_WEB_ENV_FILE="${HERDR_WEB_PLUGIN_DIR}/env"
 
 # ---------------------------------------------------------------------------
 # The plugin's settings file
@@ -225,10 +305,11 @@ fi
 # than mysterious.
 #
 # The token is deliberately NOT generated. The vendor's rule for a proxied
-# deployment is "set HERDR_WEB_TOKEN", and this image lets you do exactly that
-# from your compose file; with no token the plugin authenticates by identity
-# (pairing, see README), which is the default this deployment ships with. If a
-# token *is* passed, it is written here and never printed.
+# deployment is "set a token", and this image lets you do exactly that from your
+# compose file (`HERDR_WEB_TOKEN`, or the vendor's newer `OVIS_TOKEN` — either
+# works); with no token the plugin authenticates by identity (pairing, see
+# README), which is the default this deployment ships with. If a token *is*
+# passed, it is written here and never printed.
 if [ -n "${HERDR_WEB_PLUGIN_ID}" ]; then
   mkdir -p "${HERDR_WEB_PLUGIN_DIR}"
   touch "${HERDR_WEB_ENV_FILE}"
@@ -238,8 +319,17 @@ if [ -n "${HERDR_WEB_PLUGIN_ID}" ]; then
   if ! grep -qE '^[[:space:]]*PORT=' "${HERDR_WEB_ENV_FILE}"; then
     printf 'PORT=%s\n' "${HERDR_WEB_PORT}" >> "${HERDR_WEB_ENV_FILE}"
   fi
-  if [ -n "${HERDR_WEB_TOKEN:-}" ] && ! grep -qE '^[[:space:]]*HERDR_WEB_TOKEN=' "${HERDR_WEB_ENV_FILE}"; then
-    printf 'HERDR_WEB_TOKEN=%s\n' "${HERDR_WEB_TOKEN}" >> "${HERDR_WEB_ENV_FILE}"
+  # The key follows the plugin's own version: OVIS_TOKEN from v0.4 on,
+  # HERDR_WEB_TOKEN before it. Either name is accepted when reading, and a file
+  # already carrying one is never given a second copy under the other name.
+  if [ "${HERDR_WEB_PLUGIN_ID}" = "devswha.ovis" ]; then
+    token_key="OVIS_TOKEN"
+  else
+    token_key="HERDR_WEB_TOKEN"
+  fi
+  if [ -n "${WEB_UI_TOKEN}" ] \
+     && ! grep -qE '^[[:space:]]*(OVIS_TOKEN|HERDR_WEB_TOKEN)=' "${HERDR_WEB_ENV_FILE}"; then
+    printf '%s=%s\n' "${token_key}" "${WEB_UI_TOKEN}" >> "${HERDR_WEB_ENV_FILE}"
   fi
   # 600 either way: the file is the only place a token would live, and the
   # vendor is explicit that it must not be readable or logged.
@@ -357,7 +447,7 @@ if [ "${PI_QUIET:-0}" != "1" ]; then
   echo "[pi-docker] pi CLI     : $(command -v pi 2>/dev/null || echo 'NOT FOUND')"
   echo "[pi-docker] node       : $(command -v node 2>/dev/null || echo 'NOT FOUND') $(node --version 2>/dev/null || true)"
   echo "[pi-docker] data       : home ${HOME}  agent ${PI_CODING_AGENT_DIR}  workspace ${PI_WORKSPACE_DIR}"
-  echo "[pi-docker] web ui bind: ${eff_host}:${eff_port}  (state: ${HERDR_WEB_STATE_DIR})"
+  echo "[pi-docker] web ui bind: ${eff_host}:${eff_port}  (plugin: ${HERDR_WEB_PLUGIN_ID}, state: ${HERDR_WEB_STATE_DIR})"
   if [ "${eff_port}" != "${HERDR_WEB_PORT}" ]; then
     echo "[pi-docker] note       : ${HERDR_WEB_ENV_FILE} sets PORT=${eff_port}, so the UI binds there and not on HERDR_WEB_PORT=${HERDR_WEB_PORT}"
   fi
@@ -368,18 +458,16 @@ if [ "${PI_QUIET:-0}" != "1" ]; then
   fi
   plugin_line="$(herdr plugin list 2>/dev/null | grep -F "${HERDR_WEB_PLUGIN_ID}" | head -n1 || true)"
   echo "[pi-docker] web ui     : ${plugin_line:-NOT REGISTERED}"
-  if [ -z "${HERDR_WEB_TOKEN:-}" ] && [ ! -s "${HERDR_WEB_ENV_FILE}" ]; then
-    echo "[pi-docker] WARNING    : no HERDR_WEB_TOKEN set"
-  elif [ -z "${HERDR_WEB_TOKEN:-}" ] && ! grep -qE '^[[:space:]]*HERDR_WEB_TOKEN=' "${HERDR_WEB_ENV_FILE}"; then
-    echo "[pi-docker] WARNING    : no HERDR_WEB_TOKEN set"
+  if [ -z "${WEB_UI_TOKEN}" ] && ! grep -qE '^[[:space:]]*(OVIS_TOKEN|HERDR_WEB_TOKEN)=' "${HERDR_WEB_ENV_FILE}" 2>/dev/null; then
+    echo "[pi-docker] WARNING    : no token set (OVIS_TOKEN / HERDR_WEB_TOKEN)"
   fi
-  if [ -z "${HERDR_WEB_TOKEN:-}" ]; then
+  if [ -z "${WEB_UI_TOKEN}" ]; then
     # The vendor's own words for this state, worth repeating verbatim: until a
     # device is paired, a proxied address is open to anyone who reaches it. What
     # stands in front of it here is the reverse proxy's login.
     echo "[pi-docker] auth       : no token — pair your devices (see README, 'Logging in'); the proxy's login is the only gate until then"
   else
-    echo "[pi-docker] auth       : token set (from HERDR_WEB_TOKEN; the value is never printed)"
+    echo "[pi-docker] auth       : token set (from OVIS_TOKEN or HERDR_WEB_TOKEN; the value is never printed)"
   fi
 fi
 

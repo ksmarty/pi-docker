@@ -33,11 +33,12 @@ NPM_PREFIX="${NPM_CONFIG_PREFIX:-/data/npm}"
 NPM_LIB="${NPM_PREFIX}/lib/node_modules"
 NPM_BIN="${NPM_PREFIX}/bin"
 HERDR_INSTALL_DIR="${HERDR_INSTALL_DIR:-${HOME}/.local/bin}"
-# The checkout is named `<id>-<commit>` (the vendor's own layout), so it is
-# globbed rather than spelled out: a hardcoded unhashed path pointed at a
-# directory that never exists, and the two assertions below then failed for a
-# reason that had nothing to do with what they test.
-PLUGIN_DIR="$(ls -d "${HOME}"/.config/herdr/plugins/github/devswha.herdr-web-ui* 2>/dev/null | head -1)"
+# The checkout's directory is herdr's to name (0.9.3: plugins/github/<id>-<hash>/
+# 0.9.5: plugins/github-installations/<id>-<hash>/<ver>/checkout/), so it is found
+# by the manifest it must contain instead of by a layout-specific glob: a
+# hardcoded unhashed path pointed at a directory that never exists, and a
+# layout-specific glob did the same when herdr moved the tree.
+PLUGIN_DIR="$(find "${HOME}/.config/herdr/plugins" -maxdepth 5 -name herdr-plugin.toml -printf '%h\n' 2>/dev/null | head -1)"
 
 seed() {
   mkdir -p "${NPM_LIB}/pi-web-ui" "${NPM_LIB}/@earendil-works/pi-coding-agent" \

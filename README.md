@@ -1,7 +1,8 @@
 # pi-docker
 
 A self-contained, persistent Docker image for [Herdr](https://herdr.dev), its
-[web UI plugin](https://github.com/devswha/herdr-web-ui) (`devswha.herdr-web-ui`),
+[web UI plugin Ovis](https://github.com/devswha/ovis) (`devswha.ovis`; shipped as
+`devswha.herdr-web-ui` up to v0.3.50),
 and the [pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)
 CLI.
 
@@ -58,7 +59,7 @@ the healthcheck has a generous start period (see [Health](#health)).
 | Process | Role |
 | --- | --- |
 | `herdr server` | The headless multiplexer. The entrypoint starts it in the background, waits for the **socket API** to answer (`herdr api snapshot`), then supervises it in the foreground (`wait`) — the container lives exactly as long as the server does. Its real log is `~/.config/herdr/herdr-server.log`; the entrypoint's own `~/.herdr/server.log` holds just its startup banner. |
-| `devswha.herdr-web-ui` | The Bun web UI / PWA. It is a herdr plugin, not a separate process the entrypoint starts: herdr's own plugin startup hook runs it (`startup: bun scripts/plugin.ts start`), and it listens on `${HERDR_WEB_HOST}:${HERDR_WEB_PORT}`. |
+| `devswha.ovis` | The Bun web UI / PWA (Ovis; `devswha.herdr-web-ui` before v0.4). It is a herdr plugin, not a separate process the entrypoint starts: herdr's own plugin startup hook runs it (`startup: sh scripts/with-bun.sh scripts/plugin.ts start`), and it listens on `${HERDR_WEB_HOST}:${HERDR_WEB_PORT}`. |
 | `pi` | The coding-agent CLI, on `PATH` in every pane along with the rest of the image's toolchain. |
 
 The startup sequence is: prepare `/data` → seed herdr and the plugin when
@@ -77,7 +78,7 @@ lives in two mounts:
 
 | Mount | Env | Holds |
 | --- | --- | --- |
-| `/data/home` | `HOME` | `~/.herdr` (state, snapshots, worktrees); `~/.config/herdr` (`config.toml`, `plugins.json`, the plugin checkout under `plugins/github/`, and the plugin's `config/devswha.herdr-web-ui/env`); `~/.config/herdr-web-ui` (pairing, push keys, device subscriptions, update builds); the `~/.npm` cache; `~/.local/bin` (`pip --user`, uv, pipx, the `herdr` binary); `~/.cargo`; `~/go`; `~/.bun` |
+| `/data/home` | `HOME` | `~/.herdr` (state, snapshots, worktrees); `~/.config/herdr` (`config.toml`, `plugins.json`, the plugin checkout under `plugins/github-installations/`, and the plugin's `config/<id>/env` — `devswha.ovis` from v0.4, `devswha.herdr-web-ui` before); `~/.config/herdr-web-ui` (pairing, push keys, device subscriptions, update builds); the `~/.npm` cache; `~/.local/bin` (`pip --user`, uv, pipx, the `herdr` binary); `~/.cargo`; `~/go`; `~/.bun` |
 | `/data/agent` | `PI_CODING_AGENT_DIR` | pi config, API keys, sessions, packages/extensions, `skills/`, and its own `bin/` |
 | `/data/npm` | `NPM_CONFIG_PREFIX` | every `npm install -g <tool>` the agent performs (never the apps — see below) |
 | `/workspace` | `PI_WORKSPACE_DIR` | the agent's project files |
@@ -138,9 +139,10 @@ installed into `/data` at build time and not symlinked out of the image:
   clobber a version you updated to;
 - the seeded herdr is a real binary at `$HOME/.local/bin/herdr`, and the plugin is
   a real checkout (with its `node_modules`) under
-  `$HOME/.config/herdr/plugins/github/devswha.herdr-web-ui` — neither is a symlink
-  back into the image, which is what makes their in-place updaters land somewhere
-  that persists.
+  `$HOME/.config/herdr/plugins/github-installations/<id>-<hash>/<ver>/checkout`
+  (herdr 0.9.3 and older used `plugins/github/<id>-<hash>/`) — neither is a
+  symlink back into the image, which is what makes their in-place updaters land
+  somewhere that persists.
 
 The trade-off is deliberate: after a self-update the volume copy and the image's
 seed can differ, and the volume wins. To return to the version baked into the
@@ -173,7 +175,7 @@ directory of the same name is left untouched.
 | --- | --- | --- |
 | `HERDR_WEB_HOST` | `0.0.0.0` | Bind address for the plugin. `0.0.0.0` because a reverse proxy in a *sibling* container cannot reach this container's `127.0.0.1`; the plugin's own default is loopback. |
 | `HERDR_WEB_PORT` | `7317` | HTTP port the plugin binds. Keep the Traefik loadbalancer label in step. |
-| `HERDR_WEB_TOKEN` | *(unset)* | Optional shared secret. Unset leaves the plugin's own device pairing in charge; set it to require a secret as well. The vendor recommends a token for any deployment behind a reverse proxy. |
+| `HERDR_WEB_TOKEN` | *(unset)* | Optional shared secret. Unset leaves the plugin's own device pairing in charge; set it to require a secret as well. The vendor recommends a token for any deployment behind a reverse proxy. The vendor's newer name, `OVIS_TOKEN`, is accepted too and wins if both are set. |
 | `HERDR_INSTALL_DIR` | `/data/home/.local/bin` | Where the `herdr` binary lives in the volume. |
 | `HERDR_CONFIG_PATH` | `/data/home/.config/herdr/config.toml` | Seeded with `onboarding = false` on first start; yours after that. |
 | `HERDR_WEB_STATE_DIR` | `/data/home/.config/herdr-web-ui` | Pairing, push keys, device subscriptions and update builds. Set by the entrypoint; losing this directory means re-pairing every device. |
@@ -195,9 +197,12 @@ document as configurable can also go in your compose file.
 ### Where HOST and PORT actually come from
 
 `HERDR_WEB_HOST`, `HERDR_WEB_PORT` and `HERDR_WEB_TOKEN` are *this image's* knobs,
-not the plugin's own variable names. The plugin reads its settings from its
-config env file — `$HOME/.config/herdr/plugins/config/devswha.herdr-web-ui/env`
-(`herdr plugin config-dir devswha.herdr-web-ui` prints the directory) — and
+not the plugin's own variable names (`OVIS_HOST`, `OVIS_PORT` and `OVIS_TOKEN` are
+the vendor's current names, and the image accepts either). The plugin reads its
+settings from its config env file —
+`$HOME/.config/herdr/plugins/config/<id>/env`, where `<id>` is `devswha.ovis`
+from v0.4 on and `devswha.herdr-web-ui` before it
+(`herdr plugin config-dir <id>` prints the directory) — and
 **that file wins over the process environment**.
 
 The entrypoint translates the two container variables into that file on first
@@ -216,7 +221,7 @@ from the file, so a file that disagrees with the compose file is visible in the
 log rather than mysterious:
 
 ```
-[pi-docker] web ui bind: 0.0.0.0:7317  (state: /data/home/.config/herdr-web-ui)
+[pi-docker] web ui bind: 0.0.0.0:7317  (plugin: devswha.ovis, state: /data/home/.config/herdr-web-ui)
 [pi-docker] plugin env : HOST=0.0.0.0 PORT=7317
 ```
 
@@ -242,8 +247,8 @@ Everything is baked at build time and can be pinned:
 
 ```bash
 docker build \
-  --build-arg HERDR_VERSION=0.9.3 \
-  --build-arg HERDR_WEB_UI_VERSION=v0.3.50 \
+  --build-arg HERDR_VERSION=0.9.5 \
+  --build-arg HERDR_WEB_UI_VERSION=v0.4.22 \
   --build-arg PI_CODING_AGENT_VERSION=latest \
   --build-arg NODE_VERSION=26 \
   -t pi-docker .
@@ -252,11 +257,13 @@ docker build \
 - `HERDR_VERSION` defaults to `latest`, which uses herdr's installer and verifies
   the checksum from `herdr.dev/latest.json`. With an explicit version the build
   **asserts** it got that release and fails instead of moving past your pin.
-- `HERDR_WEB_UI_VERSION` defaults to `v0.3.50` and is *pinned on purpose*: the
+- `HERDR_WEB_UI_VERSION` defaults to `v0.4.22` and is *pinned on purpose*: the
   plugin is the app this image exposes, and `latest` would make an image rebuild a
   silent upgrade of the thing users log into. It is the git ref passed to
-  `herdr plugin install devswha/herdr-web-ui --ref`. Bump it to update, or use
-  Settings → Updates in the web UI (that path persists).
+  `herdr plugin install devswha/ovis --ref`. Bump it to update, or use
+  Settings → Updates in the web UI (that path persists). The plugin was called
+  `herdr-web-ui` (`devswha.herdr-web-ui`) up to v0.3.50; an existing volume keeps
+  whichever id it already runs, so the image upgrade does not swap it.
 - `PI_CODING_AGENT_VERSION` defaults to `latest` and is installed with
   `npm install --global "@earendil-works/pi-coding-agent@<version>"` into
   `/usr/local`.
@@ -293,7 +300,7 @@ The cost is that anything inside the container can reach the port; here that is
 root and nothing else. If your proxy runs on the host, set `HERDR_WEB_HOST` to
 `127.0.0.1` — but then the UI is unreachable from a sibling Traefik container.
 
-### What the proxy must do (measured, plugin 0.3.50)
+### What the proxy must do (measured, plugin v0.4.22)
 
 The plugin compares the request's `Origin` header against a URL it builds from the
 request's `Host`, and it checks that only where it matters: `GET` requests are let
@@ -454,7 +461,7 @@ The apps update themselves, and those updates persist:
 
 ```bash
 herdr update                  # inside a pane, or via the web UI's Settings -> Updates
-herdr plugin update devswha.herdr-web-ui
+herdr plugin update devswha.ovis        # `devswha.herdr-web-ui` before v0.4
 ```
 
 The pi CLI is the exception: it is a package installed into the image, so it

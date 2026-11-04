@@ -18,11 +18,11 @@ services:
     build:
       context: .
       args:
-        # Pin at build time for a reproducible image, e.g. 0.9.3 / v0.3.50.
+        # Pin at build time for a reproducible image, e.g. 0.9.5 / v0.4.22.
         # "latest" resolves to the newest release; an explicit version fails the
         # build if what landed on disk is not that version.
         HERDR_VERSION: ${HERDR_VERSION:-latest}
-        HERDR_WEB_UI_VERSION: ${HERDR_WEB_UI_VERSION:-v0.3.50}
+        HERDR_WEB_UI_VERSION: ${HERDR_WEB_UI_VERSION:-v0.4.22}
         PI_CODING_AGENT_VERSION: ${PI_CODING_AGENT_VERSION:-latest}
         # Base image Node line: 26 (current LTS) by default, 24 also supported.
         NODE_VERSION: ${NODE_VERSION:-26}

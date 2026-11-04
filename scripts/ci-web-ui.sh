@@ -8,14 +8,16 @@
 # image's probe sent a Host header the app refused; asserting *any* header
 # behaviour here would be the mirror-image mistake — claiming a contract nobody
 # offered. So every number below was measured against the shipped plugin first
-# (plugin 0.3.50, README + live probing) and the test only pins those.
+# (v0.4.22, README + live probing; the shape is unchanged from 0.3.50, the health
+# body just gained `relay` and `security` blocks) and the test only pins those.
 #
 # Measured:
 #
 #   GET /                       -> 200 HTML (the PWA shell; it asks to pair rather
 #                                  than closing the connection)
 #   GET /api/health             -> 200 {"ok":true,"herdr":{...},"auth":{...},
-#                                       "web_ui":{"boot_id":...,"revision":...}}
+#                                       "relay":{...},"web_ui":{"boot_id":...,
+#                                       "revision":...}}
 #   GET /api/health (foreign Host) -> 200, identical body — no host guard
 #   GET /health                 -> the SPA's index.html, NOT a health endpoint;
 #                                  probed only to pin that it is not JSON, because

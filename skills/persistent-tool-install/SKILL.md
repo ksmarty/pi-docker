@@ -107,7 +107,7 @@ npm install -g @earendil-works/pi-coding-agent  # ❌ do not
 npm install -g bun herdr                        # ❌ do not — the image owns these at /usr/local
 npm install -g herdr-web-ui                     # ❌ do not — it is a herdr *plugin*, not an npm tool
 herdr update                                    # ✅ the supported update path
-herdr plugin update devswha.herdr-web-ui        # ✅ the supported update path
+herdr plugin update devswha.ovis                # ✅ the supported update path (`devswha.herdr-web-ui` before v0.4)
 ```
 
 The `pi` CLI and `bun` are **managed by the image** at `/usr/local`, which comes

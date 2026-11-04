@@ -54,12 +54,12 @@ dump_logs() {
     echo "===== herdr plugin list ====="
     docker exec "${NAME}" herdr plugin list 2>&1
     echo "===== herdr plugin start (manual attempt) ====="
-    docker exec "${NAME}" herdr plugin start devswha.herdr-web-ui 2>&1
+    docker exec "${NAME}" bash -lc 'root=$(find /data/home/.config/herdr/plugins -maxdepth 5 -name herdr-plugin.toml -printf "%h\n" | head -1); id=$(grep -m1 "^id" "$root/herdr-plugin.toml" | cut -d\" -f2); herdr plugin start "$id"' 2>&1
     sleep 5
     echo "===== plugin processes after the manual start ====="
     docker exec "${NAME}" ps -eo pid=,args= 2>&1 | grep -E 'managed\.ts|supervisor\.ts'
     echo "===== herdr plugin log ====="
-    docker exec "${NAME}" herdr plugin log devswha.herdr-web-ui 2>&1 | tail -30
+    docker exec "${NAME}" bash -lc 'root=$(find /data/home/.config/herdr/plugins -maxdepth 5 -name herdr-plugin.toml -printf "%h\n" | head -1); id=$(grep -m1 "^id" "$root/herdr-plugin.toml" | cut -d\" -f2); herdr plugin log "$id"' 2>&1 | tail -30
     echo "===== end of dump ====="
   } 2>&1 | sed 's/^/    /' || true
 
@@ -77,7 +77,7 @@ dump_logs() {
     echo "--- herdr plugin list"
     docker exec "${NAME}" herdr plugin list 2>&1 | tail -6
     echo "--- herdr plugin log"
-    docker exec "${NAME}" herdr plugin log devswha.herdr-web-ui 2>&1 | tail -15
+    docker exec "${NAME}" bash -lc 'root=$(find /data/home/.config/herdr/plugins -maxdepth 5 -name herdr-plugin.toml -printf "%h\n" | head -1); id=$(grep -m1 "^id" "$root/herdr-plugin.toml" | cut -d\" -f2); herdr plugin log "$id"' 2>&1 | tail -15
     echo "--- supervisor lock on the volume"
     docker exec "${NAME}" bash -lc 'find /data/home/.config/herdr-web-ui/updates -maxdepth 2 -name "supervisor.lock" -o -maxdepth 2 -name pid 2>/dev/null | head -10' 2>&1
   } 2>&1 | tail -60 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%%0A"} {printf "%s", $0}')"
@@ -169,11 +169,12 @@ docker exec "${NAME}" mountpoint -q /workspace \
 
 # A change inside the seeded apps, standing in for `herdr update` /
 # `herdr plugin update` / editing the plugin env. It must survive.
-# The checkout directory carries the installed commit in its name
-# (`…-210f619d6b7b`), so it is globbed: the literal name does not exist.
+# The checkout directory is herdr's to name and it moved in 0.9.5
+# (`plugins/github/<id>-<hash>` -> `plugins/github-installations/<id>-<hash>/<ver>/checkout`),
+# so it is located by the manifest it must contain.
 docker exec "${NAME}" bash -lc '
 set -e
-PDIR="$(ls -d /data/home/.config/herdr/plugins/github/devswha.herdr-web-ui* | head -1)"
+PDIR="$(find /data/home/.config/herdr/plugins -maxdepth 5 -name herdr-plugin.toml -printf "%h\n" | head -1)"
 test -d "$PDIR"
 echo "updated-by-ci" > /data/home/.local/bin/herdr-update-marker
 echo "plugin-updated" > "$PDIR/CI-UPDATE-MARKER"
@@ -192,7 +193,7 @@ docker exec "${NAME}" test -f /workspace/ci-project-file
 docker exec "${NAME}" test -f /data/agent/auth.json
 docker exec "${NAME}" test -f /data/agent/skills/my-own-skill/SKILL.md
 docker exec "${NAME}" test -f /data/home/.local/bin/herdr-update-marker || fail "a change to the seeded herdr was lost across a restart (the entrypoint re-seeded over it)"
-docker exec "${NAME}" bash -lc 'test -f "$(ls -d /data/home/.config/herdr/plugins/github/devswha.herdr-web-ui* | head -1)/CI-UPDATE-MARKER"' || fail "a plugin update was lost across a restart (the entrypoint re-seeded over it)"
+docker exec "${NAME}" bash -lc 'test -f "$(find /data/home/.config/herdr/plugins -name CI-UPDATE-MARKER -print -quit)"' || fail "a plugin update was lost across a restart (the entrypoint re-seeded over it)"
 # A restart is the gentle case (SIGTERM, no lost state). If the web UI does not
 # come back here either, then the trigger is not a hard kill leaving something
 # stale — it is that a volume which *already* holds the plugin never gets it
@@ -229,7 +230,7 @@ docker exec "${NAME}" test -L /data/agent/skills/persistent-tool-install \
   || fail "a bundled skill is no longer symlinked after a recreate"
 docker exec "${NAME}" test -f /data/home/.local/bin/herdr-update-marker \
   || fail "a change to the seeded herdr was lost across a recreate (seeded over the volume)"
-docker exec "${NAME}" bash -lc 'test -f "$(ls -d /data/home/.config/herdr/plugins/github/devswha.herdr-web-ui* | head -1)/CI-UPDATE-MARKER"' \
+docker exec "${NAME}" bash -lc 'test -f "$(find /data/home/.config/herdr/plugins -name CI-UPDATE-MARKER -print -quit)"' \
   || fail "a plugin update was lost across a recreate (seeded over the volume)"
 
 # And the container is still a working stack afterwards, not merely a volume with

@@ -108,11 +108,13 @@ fi
 # dependencies are in the volume (seeded by the entrypoint, so `herdr plugin
 # update` persists), the registry entry points at the volume, and the plugin is
 # enabled there.
-PLUGIN_DIR="$(ls -d "${HOME}"/.config/herdr/plugins/github/devswha.herdr-web-ui* 2>/dev/null | head -1)"
-# herdr appends the installed commit to the checkout directory
-# (`…/devswha.herdr-web-ui-210f619d6b7b`), so the path is globbed instead of
-# written out: the literal path is what this file asserted first, and it does not
-# exist. The registry block below pins the exact paths herdr recorded.
+PLUGIN_DIR="$(find "${HOME}/.config/herdr/plugins" -maxdepth 5 -name herdr-plugin.toml -printf '%h\n' 2>/dev/null | head -1)"
+# The checkout's directory is herdr's to name, and it has moved once already:
+# 0.9.3 used `plugins/github/<id>-<hash>/`, 0.9.5 uses
+# `plugins/github-installations/<id>-<hash>/<major>-<minor>/checkout/`. Globbing
+# one layout is what broke this assertion when the image started shipping 0.9.5,
+# so the checkout is located by the manifest it must contain. The registry block
+# below pins the exact paths herdr recorded.
 check "the plugin checkout was seeded into the volume" test -n "${PLUGIN_DIR}"
 check "the checkout is a directory" test -d "${PLUGIN_DIR}"
 check "the checkout is not a symlink into the image" test ! -L "${PLUGIN_DIR}"
@@ -138,7 +140,7 @@ let registry;
 try { registry = JSON.parse(fs.readFileSync(home + "/.config/herdr/plugins.json", "utf8")); }
 catch (e) { console.error("plugins.json unreadable: " + e.message); process.exit(1); }
 const entries = Array.isArray(registry) ? registry : Object.values(registry);
-const ui = entries.find((p) => p && (p.plugin_id === "devswha.herdr-web-ui" || (p.plugin_root || "").includes("herdr-web-ui")));
+const ui = entries.find((p) => p && (p.plugin_id || "").startsWith("devswha."));
 if (!ui) { console.error("the web UI plugin is not in the registry: " + JSON.stringify(registry)); process.exit(1); }
 if (ui.enabled !== true) { console.error("the web UI plugin is not enabled (enabled=" + ui.enabled + ")"); process.exit(1); }
 for (const key of ["plugin_root", "manifest_path"]) {
@@ -159,10 +161,12 @@ console.log("plugin registered from the volume: " + ui.plugin_id + " @" + ui.plu
 # read from the volume rather than from the container environment — so if this
 # file is missing, the environment is silently ignored. Its two non-secret keys
 # are asserted here; the health test proves the port is actually served.
+UI_CONFIG_DIR="$(ls -d "${HOME}"/.config/herdr/plugins/config/devswha.* 2>/dev/null | head -1)"
 check "herdr's config.toml is in the volume" test -f "${HOME}/.config/herdr/config.toml"
-check "the plugin's env file is in the volume" test -f "${HOME}/.config/herdr/plugins/config/devswha.herdr-web-ui/env"
-check "the env file sets HOST" grep -q '^HOST=' "${HOME}/.config/herdr/plugins/config/devswha.herdr-web-ui/env"
-check "the env file sets PORT" grep -q '^PORT=' "${HOME}/.config/herdr/plugins/config/devswha.herdr-web-ui/env"
+check "the plugin's config dir is in the volume" test -n "${UI_CONFIG_DIR}"
+check "the plugin's env file is in the volume" test -f "${UI_CONFIG_DIR}/env"
+check "the env file sets HOST" grep -q '^HOST=' "${UI_CONFIG_DIR}/env"
+check "the env file sets PORT" grep -q '^PORT=' "${UI_CONFIG_DIR}/env"
 
 # ---------------------------------------------------------------------------
 # The toolchain and the persistent install paths the bundled skill documents

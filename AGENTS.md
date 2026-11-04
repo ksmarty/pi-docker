@@ -18,7 +18,7 @@ The stack is exactly three things, and the container runs all of them:
 | Component | Where it comes from | What it is |
 | --- | --- | --- |
 | `herdr` | herdr.dev release, a static binary | the headless multiplexer/server; owns the sockets, panes and worktrees |
-| `devswha.herdr-web-ui` | a herdr **plugin** (`herdr plugin install`) | the web UI / PWA a phone or browser opens |
+| `devswha.ovis` | a herdr **plugin** (`herdr plugin install devswha/ovis`) | the web UI / PWA a phone or browser opens (called `herdr-web-ui`, id `devswha.herdr-web-ui`, up to v0.3.50) |
 | `pi` | npm `@earendil-works/pi-coding-agent` | the coding agent the panes run |
 
 The web UI is a plugin, not a separate app: it is started *by* herdr, its settings
@@ -92,9 +92,22 @@ The entrypoint's job at start is *state preparation*, and the ordering matters:
    lives in the image, so `herdr plugin update` writes somewhere a restart throws
    away — and a build host path that does not exist in the container makes the
    plugin fail to load at all.
-4. Seed the plugin's settings file
-   (`~/.config/herdr/plugins/config/devswha.herdr-web-ui/env`) from
-   `HERDR_WEB_HOST` / `HERDR_WEB_PORT` / `HERDR_WEB_TOKEN` when it does not exist.
+   **Re-root the seed's recorded path at `$HOME` instead of globbing for one.**
+   The checkout's directory is herdr's to name and it has already moved once:
+   0.9.3 used `plugins/github/<id>-<hash>/`, 0.9.5 uses
+   `plugins/github-installations/<id>-<hash>/<major>-<minor>/checkout/`. A glob
+   for `plugins/github/<id>-*` silently seeds and repairs nothing on 0.9.5 — the
+   container then boots with no UI, and the only symptom is "nothing is listening
+   on port 7317" twenty seconds later. The registry entry already records the
+   exact path herdr chose, so read it from the seed and strip the seed prefix.
+   The plugin's **id** moved too (v0.4 renamed `devswha/herdr-web-ui` to
+   `devswha/ovis`), so the id is resolved from the volume as well — that is what
+   keeps an existing volume on the app it already runs instead of registering a
+   second web UI onto the same port.
+4. Seed the plugin's settings file (`~/.config/herdr/plugins/config/<id>/env`, where
+   `<id>` is resolved from the volume — `devswha.ovis`, or `devswha.herdr-web-ui` on
+   a volume that predates the rename) from `HERDR_WEB_HOST` / `HERDR_WEB_PORT` /
+   `HERDR_WEB_TOKEN` (or the vendor's `OVIS_*` names) when it does not exist.
 5. Clean the migrated npm installs, symlink the bundled skills, write the
    `profile.d` paths, start `herdr server` in the background, wait for it, then
    `exec "$@"` (default `serve` = run the plugin in the foreground).
@@ -131,11 +144,13 @@ ways (server up and server down) before being trusted.
 ## The healthcheck, and the probe lesson
 
 The `HEALTHCHECK` probes the plugin's own `GET /api/health` on loopback and
-requires **`"ok":true`**, not merely a 200. Measured contract of plugin 0.3.50:
+requires **`"ok":true`**, not merely a 200. Measured contract of plugin v0.4.22
+(the 0.3.50 numbers were the same in shape; only the extra `relay` / `security`
+blocks are new):
 
 | Request | Result |
 | --- | --- |
-| `GET /api/health` | 200 `{"ok":true,"herdr":{...},"auth":{...},"web_ui":{"boot_id":...}}` |
+| `GET /api/health` | 200 `{"ok":true,"herdr":{...},"auth":{...},"relay":{...},"web_ui":{"boot_id":...}}` |
 | `GET /api/health` with a foreign `Host` | 200, identical body — **there is no host allow-list** |
 | `GET /api/health` with a token configured | 200, unauthenticated by design (this is why the route is the probe) |
 | `GET /` | 200, the PWA shell (it asks to pair rather than refusing) |
@@ -200,7 +215,7 @@ Rules that keep this working:
   the vendors' prebuilt binaries move independently.
 - Version knobs are `ARG`s (`HERDR_VERSION`, `HERDR_WEB_UI_VERSION`,
   `PI_CODING_AGENT_VERSION`, `NODE_VERSION`, `VERSION`, `COMMIT`), defaulting to
-  `latest` / `v0.3.50` / `latest` / `26` / `dev` / `unknown`. They are ordinary env
+  `latest` / `v0.4.22` / `latest` / `26` / `dev` / `unknown`. They are ordinary env
   vars by design, not image-managed state: the agents can set anything the vendors
   document. `HERDR_WEB_UI_VERSION` is pinned rather than `latest` on purpose — the
   plugin's version is what the HTTP contract above was measured against.
@@ -313,10 +328,14 @@ Rules that keep this working:
 - Test scripts default to the image layout but must keep their paths overridable
   (`NPM_CONFIG_PREFIX`, `ENTRYPOINT`, `PI_APP_SEED`, `HERDR_INSTALL_DIR`), so they
   can be exercised against a throwaway prefix without touching a real `/data`.
-  Anything the *vendor* names — the plugin checkout is `<id>-<commit>` — has to be
-  globbed (`ls -d …/devswha.herdr-web-ui*`), never spelled out: a hardcoded
-  unhashed path pointed at a directory that does not exist, and two assertions
-  then failed for a reason that had nothing to do with what they test.
+  Anything the *vendor* names — the plugin id, the hashed checkout directory, and
+  since herdr 0.9.5 the whole `github-installations/<id>-<hash>/<ver>/checkout`
+  layout — has to be *located*, never spelled out and preferably not globbed to
+  one layout either (`ls -d …/devswha.herdr-web-ui*` broke the day both the id and
+  the layout changed). Find the checkout by `herdr-plugin.toml`, take the id from
+  the manifest. A hardcoded unhashed path pointed at a directory that does not
+  exist, and two assertions then failed for a reason that had nothing to do with
+  what they test.
 - On failure a test script prints the container logs, `docker inspect` state and
   docker's own healthcheck probe output *and* re-emits them as `::error::`
   annotations. Job logs need repo admin rights over the API; annotations are
