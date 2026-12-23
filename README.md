@@ -59,7 +59,7 @@ the healthcheck has a generous start period (see [Health](#health)).
 | Process | Role |
 | --- | --- |
 | `herdr server` | The headless multiplexer. The entrypoint starts it in the background, waits for the **socket API** to answer (`herdr api snapshot`), then supervises it in the foreground (`wait`) — the container lives exactly as long as the server does. Its real log is `~/.config/herdr/herdr-server.log`; the entrypoint's own `~/.herdr/server.log` holds just its startup banner. |
-| `devswha.ovis` | The Bun web UI / PWA (Ovis; `devswha.herdr-web-ui` before v0.4). It is a herdr plugin, not a separate process the entrypoint starts: herdr's own plugin startup hook runs it (`startup: sh scripts/with-bun.sh scripts/plugin.ts start`), and it listens on `${HERDR_WEB_HOST}:${HERDR_WEB_PORT}`. |
+| `devswha.ovis` | The Bun web UI / PWA (Ovis; `devswha.herdr-web-ui` before v0.4). It is a herdr plugin, not a separate process the entrypoint starts: herdr's own plugin startup hook runs it (`startup: sh scripts/with-bun.sh apps/cli/plugin-launch.ts start` from v0.5.19; older releases ran `scripts/plugin.ts start`), and it listens on `${HERDR_WEB_HOST}:${HERDR_WEB_PORT}`. |
 | `pi` | The coding-agent CLI, on `PATH` in every pane along with the rest of the image's toolchain. |
 
 The startup sequence is: prepare `/data` → seed herdr and the plugin when
@@ -138,7 +138,7 @@ installed into `/data` at build time and not symlinked out of the image:
 - the entrypoint never overwrites an existing install, so an image rebuild cannot
   clobber a version you updated to;
 - the seeded herdr is a real binary at `$HOME/.local/bin/herdr`, and the plugin is
-  a real checkout (with its `node_modules`) under
+  a real checkout (with its prebuilt `.ovis/server`) under
   `$HOME/.config/herdr/plugins/github-installations/<id>-<hash>/<ver>/checkout`
   (herdr 0.9.3 and older used `plugins/github/<id>-<hash>/`) — neither is a
   symlink back into the image, which is what makes their in-place updaters land
@@ -574,7 +574,7 @@ What the scripts actually assert:
 - `ci-smoke.sh` — node/npm/bun/pi/herdr run; the pi CLI and `bun` resolve to
   `/usr/local/bin`; `/etc/profile.d/pi-paths.sh` and the `/data` dirs exist; the
   herdr seed exists and the **volume** copy is what runs; `herdr api snapshot`
-  answers; the plugin checkout, `node_modules`, `entry.js` and registry entry
+  answers; the plugin checkout, its `.ovis/server` binary and registry entry
   exist and all recorded paths resolve inside `$HOME` with `enabled: true`; the
   plugin's `env` file has `HOST=`/`PORT=`; `make g++ python3 rg git curl` and pip
   work; the PEP 668 marker is gone; the migrated web UI package and the pi CLI

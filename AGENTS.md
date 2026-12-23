@@ -175,8 +175,8 @@ then-shipped app refused. Two rules survive that:
   `http.request` / `http.get` from `node`.
 - On failure, print the status and body to stderr: it lands in `docker inspect`'s
   health log, and an `unhealthy` with no reason *was* the original complaint. Give
-  the check a long `start-period` (90s): a cold boot seeds herdr, installs the
-  plugin's dependencies and syncs before anything binds, and
+  the check a long `start-period` (90s): a cold boot seeds herdr, runs the
+  plugin's build and syncs before anything binds, and
   `docker compose up --wait` treats an unhealthy container as a failed start.
 
 ## Bundled skills

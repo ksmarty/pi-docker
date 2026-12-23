@@ -104,10 +104,15 @@ fi
 # The web UI plugin: installed into the volume, registered, enabled, configured
 # ---------------------------------------------------------------------------
 # Nothing about the plugin may come from the network at start: an empty volume has
-# to boot with the UI ready. That means the checkout and its installed
-# dependencies are in the volume (seeded by the entrypoint, so `herdr plugin
+# to boot with the UI ready. That means the checkout and the server its build
+# installed are in the volume (seeded by the entrypoint, so `herdr plugin
 # update` persists), the registry entry points at the volume, and the plugin is
 # enabled there.
+#
+# Ovis v0.5 replaced the old bun-source plugin (`node_modules`, `server/`,
+# `scripts/plugin.ts`) with `apps/cli/plugin-launch.ts`, which downloads the
+# signed prebuilt `ovis-server` into `.ovis/server` at build time; the checkout
+# has no `node_modules` and no `server/` any more.
 PLUGIN_DIR="$(find "${HOME}/.config/herdr/plugins" -maxdepth 5 -name herdr-plugin.toml -printf '%h\n' 2>/dev/null | head -1)"
 # The checkout's directory is herdr's to name, and it has moved once already:
 # 0.9.3 used `plugins/github/<id>-<hash>/`, 0.9.5 uses
@@ -120,11 +125,11 @@ check "the checkout is a directory" test -d "${PLUGIN_DIR}"
 check "the checkout is not a symlink into the image" test ! -L "${PLUGIN_DIR}"
 check "package.json is present" test -f "${PLUGIN_DIR}/package.json"
 check "herdr-plugin.toml is present" test -f "${PLUGIN_DIR}/herdr-plugin.toml"
-check "the plugin's dependencies are installed" test -d "${PLUGIN_DIR}/node_modules"
-check "the plugin's server directory is present" test -d "${PLUGIN_DIR}/server"
-# The manifest's startup entry — the file herdr actually executes. A plugin whose
-# manifest points at a missing script registers and then does nothing.
-check "the manifest's startup script exists" test -f "${PLUGIN_DIR}/scripts/plugin.ts"
+check "the plugin's prebuilt server is installed" test -x "${PLUGIN_DIR}/.ovis/server/bin/ovis-server"
+# The manifest's startup entry — the files herdr actually executes. A plugin
+# whose manifest points at a missing script registers and then does nothing.
+check "the manifest's startup launcher exists" test -f "${PLUGIN_DIR}/apps/cli/plugin-launch.ts"
+check "the launcher's bun wrapper exists" test -f "${PLUGIN_DIR}/scripts/with-bun.sh"
 check "the plugin registry exists" test -f "${HOME}/.config/herdr/plugins.json"
 check "the registry directory is not a symlink" test ! -L "${HOME}/.config/herdr/plugins"
 

@@ -121,14 +121,15 @@ docker exec "${NAME}" test ! -L /data/home/.local/share/herdr \
 # (`…/plugins/github/<id>-<hash>` in 0.9.3, `…/plugins/github-installations/
 # <id>-<hash>/<ver>/checkout` in 0.9.5), so the checkout is located by the
 # manifest it must contain: the literal path does not exist, and neither does
-# `plugin/entry.js` — the server herdr runs is `server/managed.ts`.
+# `plugin/entry.js`. Ovis <= v0.5.18 ran `server/managed.ts` under bun; v0.5.19
+# runs the prebuilt `ovis-server` from the checkout's `.ovis/server`.
 docker exec "${NAME}" bash -lc 'test -n "$(find /data/home/.config/herdr/plugins -maxdepth 5 -name herdr-plugin.toml -print -quit)"' \
   || fail "the web UI plugin was not seeded into the volume"
 procs="$(docker exec "${NAME}" ps -eo pid=,args= || true)"
 echo "${procs}"
 # Captured into a variable on purpose: `ps | grep -q` would fail under
 # `set -o pipefail` as soon as grep exits on the first match and ps gets SIGPIPE.
-grep -q 'server/managed\.ts' <<<"${procs}" \
+grep -Eq '\.ovis/server/|server/managed\.ts' <<<"${procs}" \
   || fail "no plugin process is running in the container"
 
 # The ui must be serving from that volume copy, not from /opt/pi-docker/seed: the
@@ -149,7 +150,7 @@ grep -q '"ok":true' <<<"${health_body}" || fail "/api/health does not report ok:
 # answering (measured on herdr 0.9.3; the persistence test caught it). The
 # plugin's pid is the marker, because a server restart re-spawns it under a new
 # one.
-plugin_pid() { docker exec "${NAME}" ps -eo pid=,args= 2>/dev/null | awk '/server\/managed\.ts/ { print $1; exit }'; }
+plugin_pid() { docker exec "${NAME}" ps -eo pid=,args= 2>/dev/null | awk '/\.ovis\/server\/|server\/managed\.ts/ { print $1; exit }'; }
 pid_before="$(plugin_pid || true)"
 docker exec "${NAME}" herdr plugin list >/dev/null 2>&1 \
   || fail "herdr plugin list failed inside the running container"

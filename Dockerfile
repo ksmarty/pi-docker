@@ -190,10 +190,12 @@ COPY config/herdr-config.toml /opt/pi-docker/seed/herdr/config.toml
 # ---------------------------------------------------------------------------
 # Bun (in the image prefix)
 # ---------------------------------------------------------------------------
-# The web UI is a Bun program: its plugin manifest declares
-#   startup: bun scripts/plugin.ts start
-# so herdr runs it with Bun, and the plugin's own prerequisite list is Bun >= 1.4
-# plus Node >= 18 (already here).
+# The web UI's launcher is a Bun program: its plugin manifest declares
+#   startup: sh scripts/with-bun.sh apps/cli/plugin-launch.ts start
+# (Ovis v0.5.19+; older releases ran `bun scripts/plugin.ts start`), so herdr
+# needs Bun >= 1.4 plus Node >= 18 (already here). The launcher downloads the
+# signed prebuilt ovis-server into the checkout's .ovis/server during the build,
+# so the checkout has no node_modules at runtime.
 #
 # BUN_INSTALL is exported *only for this build step*, on purpose. Installing Bun
 # into /usr/local puts the image's copy ahead of the volume on PATH, while
@@ -217,9 +219,11 @@ RUN set -eux; \
 # ---------------------------------------------------------------------------
 # The web UI plugin, built at image-build time into a staging HOME
 # ---------------------------------------------------------------------------
-# `herdr plugin install` clones the repository, runs `bun install` and
-# `bun run build` (about a minute), and registers the plugin. Doing it here is
-# what lets a container start with no network, no clone and no build.
+# `herdr plugin install` clones the repository, runs its build steps (since
+# v0.5.19: `scripts/preflight.sh` then `apps/cli/plugin-launch.ts install`, which
+# downloads and verifies the prebuilt ovis-server into `.ovis/server`), and
+# registers the plugin. Doing it here is what lets a container start with no
+# network, no clone and no build.
 #
 # HOME is redirected to the staging directory for this step so the whole result
 # lands in /opt/pi-docker/seed/home/.config/herdr, which the entrypoint copies
