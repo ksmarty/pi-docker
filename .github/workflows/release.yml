@@ -151,15 +151,12 @@ jobs:
           build-args: |
             VERSION=${{ needs.tag.outputs.tag }}
             COMMIT=${{ github.sha }}
-            # Releases bake whatever the vendors published at that moment; the
-            # checksum from the release manifest is verified at build time. Pin
-            # these here if you would rather ship a fixed pair.
-            HERDR_VERSION=latest
-            # The plugin is pinned rather than `latest` on purpose: the HTTP
-            # contract the image's healthcheck and CI assert was measured against
-            # this version, and a release should not silently move to a plugin
-            # whose routes differ. Bump it deliberately, with the tests re-run.
-            HERDR_WEB_UI_VERSION=v0.4.22
+          # The pi, herdr and Ovis pins live in the Dockerfile ARGs only — the
+          # daily update workflow (update-upstreams.yml) rewrites them there and
+          # commits, and overriding them here would defeat that bump. The plugin
+          # stays pinned rather than `latest` on purpose: the HTTP contract the
+          # healthcheck and CI assert was measured against a specific version,
+          # and a release should not move silently.
           pull: true
           # provenance/sbom export has been known to hang the build; not needed.
           provenance: false

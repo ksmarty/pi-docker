@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # dispatched by update-upstreams.yml after a version bump
 
 # Cancel superseded runs on the same ref (a new push to a PR branch, etc.).
 concurrency:

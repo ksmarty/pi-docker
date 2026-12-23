@@ -7,7 +7,7 @@ PWA, and the pi coding agent.
 ## What this repo is
 
 Not an application. It is packaging: a `Dockerfile`, an entrypoint, two compose
-files, two GitHub Actions workflows, the shell tests CI runs and one hand-written
+files, three GitHub Actions workflows, the shell tests CI runs and one hand-written
 agent skill. There is no test suite and no source code to run locally — the
 "build" is `docker build` and the "deploy" is a release workflow. The vendors own
 the apps; this repo only installs them, points them at a volume and keeps them
@@ -215,10 +215,13 @@ Rules that keep this working:
   the vendors' prebuilt binaries move independently.
 - Version knobs are `ARG`s (`HERDR_VERSION`, `HERDR_WEB_UI_VERSION`,
   `PI_CODING_AGENT_VERSION`, `NODE_VERSION`, `VERSION`, `COMMIT`), defaulting to
-  `latest` / `v0.4.22` / `latest` / `26` / `dev` / `unknown`. They are ordinary env
+  `0.9.5` / `v0.5.19` / `1.11.0` / `26` / `dev` / `unknown`. They are ordinary env
   vars by design, not image-managed state: the agents can set anything the vendors
-  document. `HERDR_WEB_UI_VERSION` is pinned rather than `latest` on purpose — the
-  plugin's version is what the HTTP contract above was measured against.
+  document. The three app pins are exact and rewritten together in `Dockerfile`,
+  `docker-compose.yml` and `.env.example` by `scripts/update-upstreams.sh` (run by
+  the daily `update-upstreams.yml` workflow). `HERDR_WEB_UI_VERSION` stays pinned
+  rather than `latest` on purpose — the plugin's version is what the HTTP contract
+  above was measured against.
 - Install the pi CLI with an explicit `--global` npm install into the image
   prefix, with the npm cache mounted (`--mount=type=cache,target=/root/.npm`).
 - Bake the plugin **into the seed in the same build**, by running the vendor's own
@@ -319,6 +322,14 @@ Rules that keep this working:
   migrated-install cleanup (and its guard, and that it never re-seeds over the
   volume); and the plugin being registered + enabled from the volume with its
   registry paths repaired.
+- `update-upstreams.yml` runs daily (and on dispatch): `scripts/update-upstreams.sh`
+  resolves pi (npm latest), herdr (`herdr.dev/latest.json` `version`) and Ovis
+  (GitHub `releases/latest` tag, not a bare tag) and rewrites the pins; with a
+  change, the workflow commits, dispatches `ci.yml` for that commit and waits for
+  it (`gh run watch --exit-status`, verifying `headSha`), then dispatches
+  `release.yml`. A failed CI run blocks the release. `release.yml` must not
+  override the version pins in `build-args`, or the bump would be defeated —
+  `Dockerfile` is the single source of truth.
 - The image-facing tests live in `scripts/*.sh` and CI pipes each one in with
   `bash -lc "$(cat scripts/<name>.sh)"` instead of inlining it. Inlining means the
   script has to survive `docker run … bash -lc '<script>'`, and one single quote
@@ -370,7 +381,10 @@ Rules that keep this working:
 
 Conventional commits drive the semver bump: `feat!:` / `BREAKING CHANGE` → major,
 `feat:` → minor, everything else → patch. Write commit subjects accordingly; the
-Release workflow tags and publishes on every push to `main`.
+Release workflow tags and publishes on every push to `main`. `ci.yml`,
+`release.yml` and `update-upstreams.yml` also accept `workflow_dispatch`; a commit
+pushed by `update-upstreams.yml` with the workflow token does not trigger other
+workflows, so it dispatches CI and release explicitly.
 
 ## Verifying a change
 

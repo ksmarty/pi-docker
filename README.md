@@ -248,23 +248,27 @@ Everything is baked at build time and can be pinned:
 ```bash
 docker build \
   --build-arg HERDR_VERSION=0.9.5 \
-  --build-arg HERDR_WEB_UI_VERSION=v0.4.22 \
-  --build-arg PI_CODING_AGENT_VERSION=latest \
+  --build-arg HERDR_WEB_UI_VERSION=v0.5.19 \
+  --build-arg PI_CODING_AGENT_VERSION=1.11.0 \
   --build-arg NODE_VERSION=26 \
   -t pi-docker .
 ```
 
-- `HERDR_VERSION` defaults to `latest`, which uses herdr's installer and verifies
-  the checksum from `herdr.dev/latest.json`. With an explicit version the build
-  **asserts** it got that release and fails instead of moving past your pin.
-- `HERDR_WEB_UI_VERSION` defaults to `v0.4.22` and is *pinned on purpose*: the
+- The three app versions are pinned to exact releases by default and are bumped
+  automatically once a day by `.github/workflows/update-upstreams.yml` (see
+  **CI & releases**). `latest` still works as an explicit value for `HERDR_VERSION`
+  and `PI_CODING_AGENT_VERSION`.
+- `HERDR_VERSION` defaults to `0.9.5`. With an explicit version the build
+  **asserts** it got that release (the checksum comes from
+  `herdr.dev/latest.json`) and fails instead of moving past your pin.
+- `HERDR_WEB_UI_VERSION` defaults to `v0.5.19` and is *pinned on purpose*: the
   plugin is the app this image exposes, and `latest` would make an image rebuild a
   silent upgrade of the thing users log into. It is the git ref passed to
   `herdr plugin install devswha/ovis --ref`. Bump it to update, or use
   Settings → Updates in the web UI (that path persists). The plugin was called
   `herdr-web-ui` (`devswha.herdr-web-ui`) up to v0.3.50; an existing volume keeps
   whichever id it already runs, so the image upgrade does not swap it.
-- `PI_CODING_AGENT_VERSION` defaults to `latest` and is installed with
+- `PI_CODING_AGENT_VERSION` defaults to `1.11.0` and is installed with
   `npm install --global "@earendil-works/pi-coding-agent@<version>"` into
   `/usr/local`.
 - `NODE_VERSION` picks the `node:<major>-bookworm-slim` base and defaults to `26`
@@ -468,6 +472,11 @@ The pi CLI is the exception: it is a package installed into the image, so it
 changes when the image does. `/usr/local/bin` comes first on `PATH`, so a stale
 copy in `/data/npm` can never shadow it.
 
+Upstream releases do not wait for you to notice: `.github/workflows/update-upstreams.yml`
+checks pi, herdr and the Ovis plugin daily, bumps the pins and — after CI passes
+on the bump commit — creates a new tag, image and GitHub Release. Pull that
+release like any other image update.
+
 ## Backup and restore
 
 Everything is under one directory. Stop, copy, done:
@@ -530,11 +539,14 @@ docker run --rm -it pi-docker bash
 
 | Workflow | Trigger | Does |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | push to `main`, every PR | Builds `linux/amd64` on **Node 24 and 26**, then runs the image-facing tests: smoke (`herdr`, `pi`, `bun`, `node` and the toolchain present and runnable; the plugin registered, enabled and pointing into the volume; both bundled skills discovered by pi's own loader), a fresh empty-volume boot reaching **healthy**, the web UI's HTTP contract, persistence across restart **and** container recreate, and the migrated-install cleanup. It also validates both compose files and shell-parses the entrypoint and test scripts. |
+| `.github/workflows/update-upstreams.yml` | daily at 04:23 UTC, manual dispatch | Resolves the latest pi (npm), herdr (`herdr.dev/latest.json`) and Ovis (GitHub Releases) versions; when any moved, rewrites the pins in `Dockerfile`, `docker-compose.yml` and `.env.example`, commits `chore(deps): update pi and bundled extensions` to `main`, dispatches CI and waits for it on that commit, then dispatches `release.yml` (`bump=patch`). A failed CI run blocks the release. |
+| `.github/workflows/ci.yml` | push to `main`, every PR, dispatch from the update workflow | Builds `linux/amd64` on **Node 24 and 26**, then runs the image-facing tests: smoke (`herdr`, `pi`, `bun`, `node` and the toolchain present and runnable; the plugin registered, enabled and pointing into the volume; both bundled skills discovered by pi's own loader), a fresh empty-volume boot reaching **healthy**, the web UI's HTTP contract, persistence across restart **and** container recreate, and the migrated-install cleanup. It also validates both compose files and shell-parses the entrypoint and test scripts. |
 | `.github/workflows/release.yml` | push to `main`, manual dispatch | Computes the next semver tag from conventional commits, builds and pushes a multi-arch (`linux/amd64`, `linux/arm64`) image to **`ghcr.io/ksmarty/pi-docker`** with a semver tag and `latest`, and creates a GitHub Release. `provenance`/`sbom` are off and the cache export is `type=gha,mode=min`. |
 
 Commits are classified the usual way: `feat!:` / `BREAKING CHANGE` → major,
-`feat:` → minor, anything else → patch. Manual runs choose the bump.
+`feat:` → minor, anything else → patch. Manual runs choose the bump. The pins in
+`release.yml`'s build are the Dockerfile ARGs; the release workflow does not
+override them, so `update-upstreams.yml` is the single place version bumps land.
 
 ## Verifying a change
 

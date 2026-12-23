@@ -90,17 +90,21 @@ ARG NODE_VERSION=26
 
 FROM node:${NODE_VERSION}-bookworm-slim
 
-ARG PI_CODING_AGENT_VERSION=latest
-# "latest" uses the vendor's own installer, which verifies the SHA-256 from the
-# release manifest (herdr.dev/latest.json). Set an exact version to make the
+# All three version pins are exact and are rewritten by the daily
+# .github/workflows/update-upstreams.yml, which commits the bump, runs CI and
+# only then dispatches a release. Nothing here defaults to `latest`: a rebuild
+# must never silently upgrade what the image ships.
+ARG PI_CODING_AGENT_VERSION=1.11.0
+# "latest" would use the vendor's own installer, which verifies the SHA-256 from
+# the release manifest (herdr.dev/latest.json). An exact version makes the
 # build *assert* it got that release: the installer still fetches latest, so a
 # build that silently moved past the pin fails loudly instead of shipping
 # something you did not ask for.
-ARG HERDR_VERSION=latest
-# The web UI plugin is pinned by default, unlike the two above: it is the app
-# this image exposes, and `latest` would make an image rebuild a silent upgrade
-# of the thing users actually log into. Bump this to update, or leave it and use
-# Settings -> Updates in the web UI (that path persists — see the entrypoint).
+ARG HERDR_VERSION=0.9.5
+# The web UI plugin (the app this image exposes) is kept on an exact release tag
+# so an image rebuild never silently upgrades the thing users log into. Updates
+# come from the daily workflow with CI in front of them, or from Settings ->
+# Updates in the web UI (that path persists — see the entrypoint).
 #
 # v0.4 renamed the plugin: repository devswha/herdr-web-ui -> devswha/ovis, id
 # `devswha.herdr-web-ui` -> `devswha.ovis`, and its env prefix HERDR_WEB_* ->
@@ -108,7 +112,7 @@ ARG HERDR_VERSION=latest
 # The id is the plugin's directory name, its key in plugins.json and the
 # directory its settings file lives in, so the entrypoint resolves it from the
 # volume rather than assuming either name — see HERDR_WEB_PLUGIN_ID there.
-ARG HERDR_WEB_UI_VERSION=v0.4.22
+ARG HERDR_WEB_UI_VERSION=v0.5.19
 
 # Build metadata, passed by .github/workflows/*.yml
 ARG VERSION=dev

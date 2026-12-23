@@ -1,0 +1,90 @@
+name: Update upstreams
+
+# Once a day, check the three upstreams baked into the image — the pi coding
+# agent (npm), herdr (herdr.dev/latest.json) and the Ovis plugin (GitHub
+# Releases) — and, when any of them moved, bump the pins in Dockerfile,
+# docker-compose.yml and .env.example, commit to main, wait for CI on that
+# commit, and then dispatch the release workflow so a new tag, image and GitHub
+# Release are published for the update.
+#
+# The release is gated on CI: a plugin release can change the HTTP contract the
+# healthcheck and tests assert, and a broken bump should sit on main with a red
+# CI run rather than ship as a release.
+on:
+  schedule:
+    - cron: '23 4 * * *' # daily, 04:23 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: update-upstreams
+  cancel-in-progress: false
+
+permissions:
+  contents: write # commit the bump, push the tag via release.yml
+  actions: write # dispatch ci.yml and release.yml
+
+jobs:
+  update:
+    name: Bump pins, verify with CI, release
+    runs-on: ubuntu-latest
+    # CI alone can take up to 45 minutes for the amd64 build matrix; leave room
+    # for the wait and the dispatches, but fail instead of hanging for 6h.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve latest versions and rewrite pins
+        id: update
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/update-upstreams.sh
+
+      # A push made with the workflow's GITHUB_TOKEN does not trigger other
+      # workflows, so ci.yml and release.yml are dispatched explicitly. CI runs
+      # on the pushed commit and is watched to completion before the release is
+      # dispatched.
+      - name: Commit, run CI, then dispatch release
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION_SUMMARY: ${{ steps.update.outputs.summary }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Dockerfile docker-compose.yml .env.example
+          git commit -m "chore(deps): update pi and bundled extensions" \
+            -m "${VERSION_SUMMARY}"
+          git push origin HEAD:main
+
+          # Find the CI run dispatched for this commit.
+          since=$(date -u +%s)
+          gh workflow run ci.yml --ref main
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id=$(gh run list --workflow ci.yml --branch main --event workflow_dispatch --limit 20 \
+              --json databaseId,createdAt \
+              --jq --argjson since "$since" \
+              '[.[] | select((.createdAt | fromdateiso8601) >= $since)] | sort_by(.databaseId) | last | .databaseId // empty')
+            [ -n "$run_id" ] && break
+            sleep 5
+          done
+          if [ -z "$run_id" ]; then
+            echo "ERROR: dispatched CI run did not appear; not releasing." >&2
+            exit 1
+          fi
+
+          head_sha=$(gh run view "$run_id" --json headSha --jq .headSha)
+          if [ "$head_sha" != "$(git rev-parse HEAD)" ]; then
+            echo "ERROR: CI run ${run_id} is for ${head_sha}, expected $(git rev-parse HEAD); not releasing." >&2
+            exit 1
+          fi
+
+          # Exits non-zero if any CI job fails; set -e stops before the release.
+          gh run watch "$run_id" --exit-status --interval 30
+
+          gh workflow run release.yml --ref main -f bump=patch
