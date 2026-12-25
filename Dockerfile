@@ -94,7 +94,7 @@ FROM node:${NODE_VERSION}-bookworm-slim
 # .github/workflows/update-upstreams.yml, which commits the bump, runs CI and
 # only then dispatches a release. Nothing here defaults to `latest`: a rebuild
 # must never silently upgrade what the image ships.
-ARG PI_CODING_AGENT_VERSION=1.11.0
+ARG PI_CODING_AGENT_VERSION=1.12.0
 # "latest" would use the vendor's own installer, which verifies the SHA-256 from
 # the release manifest (herdr.dev/latest.json). An exact version makes the
 # build *assert* it got that release: the installer still fetches latest, so a
@@ -157,6 +157,25 @@ RUN rm -f /usr/lib/python3*/EXTERNALLY-MANAGED
 RUN --mount=type=cache,target=/root/.npm \
     --mount=type=cache,target=/root/.cache/node-gyp \
     npm install --global "@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}"
+
+# Cap V8's old heap for the agent CLI alone. pi holds every session entry in
+# memory for the life of the process, so a session left running for days can
+# grow to gigabytes; with a cap it dies with a heap error instead of dragging
+# the host into swap. NODE_OPTIONS is NOT used: it would reach every Node
+# process the agent starts (its own builds, dev servers, test runners), which
+# would fail legitimate work. The wrapper sits at the npm bin path, so
+# `command -v pi` is still /usr/local/bin/pi and the CLI itself is untouched.
+# PI_HEAP_MB overrides the 1024 MB default.
+RUN set -eux; \
+    test -L /usr/local/bin/pi; \
+    mv /usr/local/bin/pi /usr/local/bin/pi-real; \
+    printf '%s\n' \
+      '#!/bin/sh' \
+      '# V8 old-space cap for the agent CLI only (see Dockerfile). PI_HEAP_MB overrides.' \
+      'exec node --max-old-space-size="${PI_HEAP_MB:-1024}" /usr/local/bin/pi-real "$@"' \
+      > /usr/local/bin/pi; \
+    chmod +x /usr/local/bin/pi; \
+    pi --version
 
 # ---------------------------------------------------------------------------
 # Herdr seed

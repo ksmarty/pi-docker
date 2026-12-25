@@ -182,6 +182,7 @@ directory of the same name is left untouched.
 | `HERDR_PROCESS_DETECTION` | `child-groups` | Container runtimes often do not expose the foreground process group herdr's default detection expects. |
 | `PI_WORKSPACE_DIR` | `/workspace` | Directory the agent works in. |
 | `PI_CODING_AGENT_DIR` | `/data/agent` | pi config, sessions, API keys. |
+| `PI_HEAP_MB` | `1024` | V8 old-space cap for the pi CLI process only, applied by the `/usr/local/bin/pi` wrapper. Limits the damage of a long-lived session to a clean heap error instead of host swap. Raise it if a large session needs more heap. |
 | `NPM_CONFIG_PREFIX` | `/data/npm` | Global npm prefix — the persisted tool directory. |
 | `HOME` | `/data/home` | Persisted home for the agent, its tools and both apps. |
 | `PI_APP_SEED` | `/opt/pi-docker/seed` | Where the image's herdr and plugin seed live; read by the entrypoint. |
@@ -249,7 +250,7 @@ Everything is baked at build time and can be pinned:
 docker build \
   --build-arg HERDR_VERSION=0.9.5 \
   --build-arg HERDR_WEB_UI_VERSION=v0.5.19 \
-  --build-arg PI_CODING_AGENT_VERSION=1.11.0 \
+  --build-arg PI_CODING_AGENT_VERSION=1.12.0 \
   --build-arg NODE_VERSION=26 \
   -t pi-docker .
 ```
@@ -268,13 +269,46 @@ docker build \
   Settings → Updates in the web UI (that path persists). The plugin was called
   `herdr-web-ui` (`devswha.herdr-web-ui`) up to v0.3.50; an existing volume keeps
   whichever id it already runs, so the image upgrade does not swap it.
-- `PI_CODING_AGENT_VERSION` defaults to `1.11.0` and is installed with
+- `PI_CODING_AGENT_VERSION` defaults to `1.12.0` and is installed with
   `npm install --global "@earendil-works/pi-coding-agent@<version>"` into
-  `/usr/local`.
+  `/usr/local`. The npm symlink is then replaced by a small wrapper
+  (`/usr/local/bin/pi`, original at `/usr/local/bin/pi-real`) that adds
+  `--max-old-space-size=${PI_HEAP_MB:-1024}` to the agent process only.
 - `NODE_VERSION` picks the `node:<major>-bookworm-slim` base and defaults to `26`
   (current LTS); `24` is also supported. CI builds both on every change.
 - `VERSION` and `COMMIT` (defaults `dev` / `unknown`) are image labels supplied by
   the release workflow.
+
+## Memory
+
+Pi keeps every session entry in memory for the life of its process, so a single
+session left running for days grows without bound — compaction shrinks what is
+sent to the model, not what the process holds. This image applies the settings
+that can be fixed from the container; the rest is usage.
+
+- **Heap cap.** The pi CLI runs behind a wrapper that adds
+  `--max-old-space-size=${PI_HEAP_MB:-1024}`. A runaway session dies with a
+  JavaScript heap error and the container's `restart: unless-stopped` policy
+  restarts it, rather than the process dragging the host into swap. The cap is
+  on the agent process only: Node builds, dev servers and tests it starts are
+  not limited. Raise `PI_HEAP_MB` when a legitimate session needs more.
+- **Scrollback.** `config/herdr-config.toml` seeds
+  `[advanced] scrollback_limit_bytes = 2000000` (herdr's default is 10 MB per
+  pane). An existing volume keeps its own `config.toml`; copy that table into
+  `/data/home/.config/herdr/config.toml` to pick it up there.
+- **Session length.** Restart long sessions with `/new` (use `/resume` or
+  `/fork` when you need history) and keep durable context in `AGENTS.md` or
+  notes. Keeping subagent fan-out moderate avoids the reported OOM pattern of
+  15+ subagents in one session.
+- **Loaded extensions.** Built-in extensions load by default; each one costs
+  startup memory. Disable unused ones in pi's settings or per run
+  (`--no-extensions`), and remove unneeded MCP servers.
+- **Plugin updates.** The web UI plugin still updates from its own Settings →
+  Updates; the image pins the version it was built and tested against.
+
+Upstream tracking: [pi#7772](https://github.com/earendil-works/pi/issues/7772),
+[pi#6841](https://github.com/earendil-works/pi/issues/6841),
+[pi#2752](https://github.com/earendil-works/pi/issues/2752).
 
 ## Reverse proxy
 
@@ -578,7 +612,8 @@ What the scripts actually assert:
   exist and all recorded paths resolve inside `$HOME` with `enabled: true`; the
   plugin's `env` file has `HOST=`/`PORT=`; `make g++ python3 rg git curl` and pip
   work; the PEP 668 marker is gone; the migrated web UI package and the pi CLI
-  are not in `/data/npm`; and both skills are discovered by pi's loader.
+  are not in `/data/npm`; the pi wrapper is in place and runs the npm entrypoint
+  under its heap cap; and both skills are discovered by pi's loader.
 - `ci-health.sh` — a fresh, no-volume boot reaches `healthy` on its own; the log
   banner reports the effective bind; `herdr api snapshot` answers and the seeded
   herdr is not a symlink; the plugin is seeded into the volume and running; and

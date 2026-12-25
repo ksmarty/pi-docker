@@ -66,6 +66,11 @@ check "/workspace exists" test -d /workspace
 # a feature of the runtime and not a build-time nicety.
 check "pi resolves to the image copy" test "$(command -v pi)" = "/usr/local/bin/pi"
 check "bun resolves to the image copy" test "$(command -v bun)" = "/usr/local/bin/bun"
+# The agent CLI runs behind a wrapper that caps V8's old space, so a session
+# left running for days dies with a heap error instead of swapping the host.
+check "pi is a wrapper, not the npm symlink" test -f /usr/local/bin/pi -a ! -L /usr/local/bin/pi
+check "pi wrapper caps old space" grep -q 'max-old-space-size' /usr/local/bin/pi
+check "pi wrapper points at the npm entrypoint" test -L /usr/local/bin/pi-real
 pi --version >/dev/null
 bun --version >/dev/null
 

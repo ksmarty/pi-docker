@@ -23,7 +23,7 @@ services:
         # version fails the build if what landed on disk is not that version.
         HERDR_VERSION: ${HERDR_VERSION:-0.9.5}
         HERDR_WEB_UI_VERSION: ${HERDR_WEB_UI_VERSION:-v0.5.19}
-        PI_CODING_AGENT_VERSION: ${PI_CODING_AGENT_VERSION:-1.11.0}
+        PI_CODING_AGENT_VERSION: ${PI_CODING_AGENT_VERSION:-1.12.0}
         # Base image Node line: 26 (current LTS) by default, 24 also supported.
         NODE_VERSION: ${NODE_VERSION:-26}
     image: pi-docker:latest
@@ -54,6 +54,10 @@ services:
       # device pairing in charge; set it to require a secret as well. The vendor
       # recommends a token for any deployment behind a reverse proxy.
       # HERDR_WEB_TOKEN: ${HERDR_WEB_TOKEN:-}
+      #
+      # V8 old-space cap in MB for the pi CLI (the Dockerfile wrapper defaults
+      # to 1024). Raise it when a large session needs more heap.
+      PI_HEAP_MB: ${PI_HEAP_MB:-1024}
       #
       # Everything else — HOME, PI_CODING_AGENT_DIR, NPM_CONFIG_PREFIX,
       # HERDR_INSTALL_DIR, HERDR_CONFIG_PATH, HERDR_WEB_STATE_DIR,

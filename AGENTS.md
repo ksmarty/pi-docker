@@ -215,7 +215,7 @@ Rules that keep this working:
   the vendors' prebuilt binaries move independently.
 - Version knobs are `ARG`s (`HERDR_VERSION`, `HERDR_WEB_UI_VERSION`,
   `PI_CODING_AGENT_VERSION`, `NODE_VERSION`, `VERSION`, `COMMIT`), defaulting to
-  `0.9.5` / `v0.5.19` / `1.11.0` / `26` / `dev` / `unknown`. They are ordinary env
+  `0.9.5` / `v0.5.19` / `1.12.0` / `26` / `dev` / `unknown`. They are ordinary env
   vars by design, not image-managed state: the agents can set anything the vendors
   document. The three app pins are exact and rewritten together in `Dockerfile`,
   `docker-compose.yml` and `.env.example` by `scripts/update-upstreams.sh` (run by
@@ -224,6 +224,10 @@ Rules that keep this working:
   above was measured against.
 - Install the pi CLI with an explicit `--global` npm install into the image
   prefix, with the npm cache mounted (`--mount=type=cache,target=/root/.npm`).
+  Then replace the npm bin symlink with a shell wrapper that runs the same
+  entrypoint under `--max-old-space-size=${PI_HEAP_MB:-1024}`. The cap must stay
+  on the agent process alone — a global `NODE_OPTIONS` would also cap every
+  Node build, dev server or test runner the agent starts.
 - Bake the plugin **into the seed in the same build**, by running the vendor's own
   installer (`herdr plugin install`) against the staged `HOME` and then asserting
   the result (`herdr plugin list` shows it enabled, and `jq` proves the registry's

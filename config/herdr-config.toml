@@ -13,6 +13,16 @@ onboarding = false
 headless_cols = 160
 headless_rows = 48
 
+# Terminal scrollback the herdr server keeps per pane, in bytes. Herdr's default
+# is 10000000 (10 MB) per pane, so a dozen agent panes can hold well over 100 MB
+# of output that no one scrolls back through. 2 MB is several thousand lines —
+# plenty for reading an agent's output, far cheaper across many panes.
+#
+# Only a fresh volume picks this up: an existing config.toml is never
+# overwritten, so add this table by hand to upgrade a running deployment.
+[advanced]
+scrollback_limit_bytes = 2000000
+
 # Not set, but worth knowing about:
 #   [session]
 #   resume_agents_on_restore = true

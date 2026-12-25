@@ -42,6 +42,10 @@ services:
       # recommends a token for any deployment behind a reverse proxy.
       # HERDR_WEB_TOKEN: ${HERDR_WEB_TOKEN:-}
       #
+      # V8 old-space cap in MB for the pi CLI (the Dockerfile wrapper defaults
+      # to 1024). Raise it when a large session needs more heap.
+      PI_HEAP_MB: ${PI_HEAP_MB:-1024}
+      #
       # Everything else — HOME, PI_CODING_AGENT_DIR, NPM_CONFIG_PREFIX,
       # HERDR_INSTALL_DIR, HERDR_CONFIG_PATH, HERDR_WEB_STATE_DIR,
       # PI_WORKSPACE_DIR — is set by the image, see the Dockerfile.
